@@ -1,0 +1,10 @@
+node_modules/
+dist/
+codex-*.txt
+codex-*.log
+.local/
+.DS_Store
+
+# Internal build prompt, not part of the published source
+SPEC.md
+renders/check/

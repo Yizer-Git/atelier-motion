@@ -1,0 +1,26 @@
+{
+  "name": "atelier-motion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "@fontsource-variable/dm-sans": "^5.2.5",
+    "@fontsource/bodoni-moda": "^5.2.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.0",
+    "tailwindcss": "^4.1",
+    "@tailwindcss/vite": "^4.1",
+    "playwright": "1.56.1",
+    "prettier": "^3.6.0"
+  }
+}

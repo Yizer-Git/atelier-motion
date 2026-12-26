@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@source "./main.tsx";
+body {
+  font-family: "DM Sans Variable", sans-serif;
+  background: #f6f6f4;
+  color: #171716;
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
+.mark {
+  background: currentColor;
+  width: 8px;
+  height: 25px;
+  transform: skew(-21deg);
+  box-shadow:
+    10px 0,
+    20px 0;
+  margin: 0 23px 0 5px;
+}
+canvas {
+  display: block;
+  width: 100%;
+}
+.stage {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  background: #111;
+}
+.stage canvas {
+  width: min(100vw, 177.77778dvh);
+  aspect-ratio: 16/9;
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  header > div {
+    font-size: 17px;
+  }
+  header a {
+    font-size: 12px;
+    padding: 10px;
+  }
+  h1 sup {
+    display: none;
+  }
+}

@@ -1,0 +1,8 @@
+File | Codec | Format | Size | FPS | Frames | Seconds
+renders/01.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/02.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/03.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/04.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/05.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/06.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 180 | 3.000000
+renders/atelier-motion-reel-15s.mp4 | h264 | yuv420p | 1920x1080 | 60/1 | 900 | 15.000000
