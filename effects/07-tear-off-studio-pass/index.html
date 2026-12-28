@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Perforated Tear-Off Studio Pass — Micro-Interaction Demo</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #F5F4F0;
+    }
+    canvas#scene {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <script>
+    (() => {
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d');
+
+      const DURATION = 12.0;
+      const params = new URLSearchParams(window.location.search);
+      const isAutoplay = params.get('autoplay') === '1';
+
+      let W = 1920;
+      let H = 1080;
+      let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        W = window.innerWidth || 1920;
+        H = window.innerHeight || 1080;
+        DPR = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(W * DPR);
+        canvas.height = Math.round(H * DPR);
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', () => {
+        resize();
+        if (manualSeekTime !== null) renderAt(manualSeekTime);
+      });
+
+      // Deterministic PRNG
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      const rand = mulberry32(202612282);
+
+      // Subtle offscreen paper fiber noise pattern
+      const noiseCanvas = document.createElement('canvas');
+      noiseCanvas.width = 160;
+      noiseCanvas.height = 160;
+      const nctx = noiseCanvas.getContext('2d');
+      const imgData = nctx.createImageData(160, 160);
+      for (let i = 0; i < imgData.data.length; i += 4) {
+        const v = 235 + Math.floor(rand() * 20);
+        imgData.data[i] = v;
+        imgData.data[i + 1] = v - 1;
+        imgData.data[i + 2] = v - 4;
+        imgData.data[i + 3] = Math.floor(rand() * 22);
+      }
+      nctx.putImageData(imgData, 0, 0);
+
+      // Pre-generate deterministic paper fiber particles along the tear line
+      const NUM_TEETH = 28;
+      const FIBERS = Array.from({ length: 64 }, (_, idx) => {
+        const toothPos = (idx + 0.5) / 64;
+        return {
+          u: toothPos,
+          vx: (rand() - 0.35) * 110,
+          vy: -40 - rand() * 95,
+          gravity: 280 + rand() * 140,
+          rot: rand() * Math.PI * 2,
+          vrot: (rand() - 0.5) * 12,
+          w: 2.2 + rand() * 4.5,
+          h: 1.1 + rand() * 2.2,
+          warm: rand() > 0.78
+        };
+      });
+
+      // Barcode bars (deterministic Swiss editorial barcode)
+      const BARCODE = Array.from({ length: 34 }, () => ({
+        w: rand() > 0.62 ? 3.2 : (rand() > 0.35 ? 1.8 : 1.0),
+        gap: rand() > 0.5 ? 2.4 : 1.5
+      }));
+
+      // Math & easing
+      const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = t => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = t => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutBack = t => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+      function springOvershoot(t, freq = 13.0, decay = 6.5) {
+        t = clamp(t);
+        if (t <= 0) return 0;
+        if (t >= 1) return 1;
+        return 1 - Math.exp(-decay * t) * Math.cos(freq * t);
+      }
+
+      // Deterministic 12.0s choreography
+      function getChoreographyState(t) {
+        t = ((t % DURATION) + DURATION) % DURATION;
+
+        let tear = 0;         // 0..1 fraction of perforation torn (left -> right)
+        let detach = 0;       // 0..1 stub floating & settling down below
+        let stubLift = 0;     // 0..1 curl/peel tension before & during tear
+        let stampProgress = 0;// 0..1 vermilion foil stamp impression & sheen
+        let stampSheen = -1;  // -1..1.5 specular sweep across stamp
+        let topRecoil = 0;    // tiny upward spring recoil of top card on final snap
+        let peekCurl = 0;     // 0..1 ending playful corner-lift peek
+        let tearTime = -1;    // time elapsed since tear started (for fiber physics)
+
+        if (t < 0.90) {
+          // Pristine resting pass
+        } else if (t < 1.65) {
+          // Corner tension & gentle peel curl begins
+          const u = (t - 0.90) / 0.75;
+          stubLift = easeInOutCubic(u) * 0.55;
+        } else if (t < 3.45) {
+          // Progressive crisp perforation rip across 28 teeth
+          const u = (t - 1.65) / 1.80;
+          // Slight natural hand-rip cadence (micro-hesitation then confident rip)
+          tear = clamp(easeInOutCubic(u) * 0.92 + u * 0.08);
+          stubLift = 0.55 + 0.45 * easeOutCubic(u);
+          tearTime = t - 1.65;
+        } else if (t < 4.55) {
+          // Detached! Stub drops & flutters to rest at slight angle; top recoils & stamps
+          tear = 1;
+          tearTime = t - 1.65;
+          const u = (t - 3.45) / 1.10;
+          detach = easeOutCubic(u);
+          stubLift = Math.max(0, 1 - easeOutCubic(u * 1.35));
+          topRecoil = Math.exp(-7.5 * u) * Math.sin(16 * u) * 0.9;
+          stampProgress = easeOutBack(clamp((t - 3.70) / 0.45));
+        } else if (t < 6.45) {
+          // Calm display of torn pass + foil stamp sheen sweep
+          tear = 1;
+          detach = 1;
+          tearTime = t - 1.65;
+          stampProgress = 1;
+          stampSheen = lerp(-0.4, 1.5, clamp((t - 4.65) / 1.15));
+        } else if (t < 7.50) {
+          // Detached stub smoothly lifts back into alignment
+          tear = 1;
+          const u = (t - 6.45) / 1.05;
+          detach = 1 - easeInOutCubic(u);
+          stubLift = 0.35 * Math.sin(u * Math.PI);
+          stampProgress = 1 - smoothstep(6.55, 7.10, t);
+        } else if (t < 8.60) {
+          // Magnetic reverse zip-heal (right -> left)
+          const u = (t - 7.50) / 1.10;
+          tear = 1 - easeInOutCubic(u);
+          stubLift = 0.25 * (1 - u);
+        } else if (t < 9.35) {
+          // Clean pause before playful corner peek
+          tear = 0;
+        } else if (t < 9.95) {
+          // Playful 20% corner-lift peek
+          const u = (t - 9.35) / 0.60;
+          peekCurl = easeOutCubic(u);
+        } else if (t < 10.95) {
+          // Crisp damped paper spring-back flat
+          const u = (t - 9.95) / 1.00;
+          peekCurl = 1 - springOvershoot(u, 14.0, 6.2);
+        }
+
+        return {
+          t,
+          tear,
+          detach,
+          stubLift,
+          stampProgress,
+          stampSheen,
+          topRecoil,
+          peekCurl,
+          tearTime
+        };
+      }
+
+      // Interactive click toggle when opened manually in browser
+      let interactiveActive = false;
+      let interactiveStart = 0;
+      canvas.addEventListener('click', () => {
+        if (manualSeekTime !== null || isAutoplay) return;
+        interactiveActive = true;
+        interactiveStart = performance.now() / 1000;
+      });
+
+      function roundedRectPath(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      // Build top card outline with semicircular side notches at bottom & serrated torn edge where torn
+      function traceTopCard(x, y, w, h, r, notchR, tearFrac, scale) {
+        const yBot = y + h;
+        const leftNotchX = x + notchR;
+        const rightNotchX = x + w - notchR;
+        const tearX = lerp(leftNotchX, rightNotchX, tearFrac);
+
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, yBot - notchR);
+        // Right half-notch
+        ctx.arc(x + w, yBot, notchR, -Math.PI / 2, Math.PI, true);
+
+        // Bottom edge from right to left (serrated where torn)
+        const step = (rightNotchX - leftNotchX) / NUM_TEETH;
+        for (let i = NUM_TEETH - 1; i >= 0; i--) {
+          const sx1 = leftNotchX + (i + 1) * step;
+          const sx0 = leftNotchX + i * step;
+          const smid = (sx0 + sx1) * 0.5;
+          if (smid <= tearX) {
+            const toothH = 3.6 * scale;
+            ctx.lineTo(smid, yBot + toothH);
+            ctx.lineTo(sx0, yBot);
+          } else {
+            ctx.lineTo(sx0, yBot);
+          }
+        }
+
+        // Left half-notch
+        ctx.arc(x, yBot, notchR, 0, -Math.PI / 2, true);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      // Build bottom stub outline with semicircular top notches & matching serrated top edge
+      function traceStubCard(x, y, w, h, r, notchR, tearFrac, scale) {
+        const leftNotchX = x + notchR;
+        const rightNotchX = x + w - notchR;
+        const tearX = lerp(leftNotchX, rightNotchX, tearFrac);
+
+        ctx.beginPath();
+        ctx.moveTo(x, y + notchR);
+        // Left half-notch
+        ctx.arc(x, y, notchR, Math.PI / 2, 0, true);
+
+        // Top edge from left to right (serrated where torn)
+        const step = (rightNotchX - leftNotchX) / NUM_TEETH;
+        for (let i = 0; i < NUM_TEETH; i++) {
+          const sx0 = leftNotchX + i * step;
+          const sx1 = leftNotchX + (i + 1) * step;
+          const smid = (sx0 + sx1) * 0.5;
+          if (smid <= tearX) {
+            const toothH = 3.6 * scale;
+            ctx.lineTo(smid, y - toothH);
+            ctx.lineTo(sx1, y);
+          } else {
+            ctx.lineTo(sx1, y);
+          }
+        }
+
+        // Right half-notch
+        ctx.arc(x + w, y, notchR, Math.PI, Math.PI / 2, true);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.closePath();
+      }
+
+      function renderState(st) {
+        const scale = Math.min(W / 1920, H / 1080);
+        const cx = W / 2;
+        const cy = H / 2;
+
+        // 1. Pure Gallery Warm-White Studio Canvas
+        const bg = ctx.createRadialGradient(cx, cy - 120 * scale, 60 * scale, cx, cy, Math.hypot(W, H) * 0.65);
+        bg.addColorStop(0, '#FDFCFA');
+        bg.addColorStop(0.55, '#F6F4EE');
+        bg.addColorStop(1, '#EAE6DC');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Ultra-subtle architectural registration crosshairs at four outer corners
+        ctx.save();
+        ctx.strokeStyle = 'rgba(24, 24, 22, 0.10)';
+        ctx.lineWidth = 1 * scale;
+        const m = 64 * scale;
+        const arm = 10 * scale;
+        const corners = [[m, m], [W - m, m], [m, H - m], [W - m, H - m]];
+        for (const [px, py] of corners) {
+          ctx.beginPath();
+          ctx.moveTo(px - arm, py);
+          ctx.lineTo(px + arm, py);
+          ctx.moveTo(px, py - arm);
+          ctx.lineTo(px, py + arm);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Ticket dimensions (centered Swiss studio pass)
+        const cardW = 540 * scale;
+        const topH = 446 * scale;
+        const stubH = 166 * scale;
+        const totalH = topH + stubH;
+        const cardR = 18 * scale;
+        const notchR = 15 * scale;
+
+        const baseX = cx - cardW / 2;
+        const baseY = cy - totalH / 2 - 14 * scale;
+        const topY = baseY - st.topRecoil * 14 * scale;
+        const perfY = topY + topH;
+
+        // --- LAYER 2: Bottom Stub (curling, tearing, detaching & fluttering down) ---
+        ctx.save();
+        // Stub pivot is near the active tear hinge while tearing, then free-falls slightly & settles
+        const tearPivotX = baseX + lerp(notchR + 30 * scale, cardW - notchR - 20 * scale, st.tear);
+        const tearPivotY = perfY;
+
+        const stubDropY = st.detach * 112 * scale + st.stubLift * 10 * scale;
+        const stubShiftX = st.detach * 18 * scale - st.stubLift * (1 - st.tear) * 6 * scale;
+        const stubAngle =
+          st.detach * (-0.068) +
+          st.stubLift * (1 - st.detach) * (-0.055 * (1 - st.tear * 0.45) - 0.032 * Math.sin(st.tear * Math.PI)) +
+          st.peekCurl * (-0.032);
+
+        // Realistic elevation shadow under the stub (deepens when lifted/curled)
+        const liftElev = st.stubLift * 1.0 + st.peekCurl * 0.55 + Math.sin(st.detach * Math.PI) * 0.85;
+        ctx.translate(tearPivotX + stubShiftX, tearPivotY + stubDropY);
+        ctx.rotate(stubAngle);
+        ctx.translate(-tearPivotX, -tearPivotY);
+
+        // Cast shadow
+        ctx.save();
+        traceStubCard(baseX, perfY, cardW, stubH, cardR, notchR, st.tear, scale);
+        ctx.shadowColor = `rgba(34, 30, 22, ${(0.11 + liftElev * 0.10).toFixed(3)})`;
+        ctx.shadowBlur = (26 + liftElev * 38) * scale;
+        ctx.shadowOffsetX = (liftElev * 10) * scale;
+        ctx.shadowOffsetY = (14 + liftElev * 28) * scale;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.restore();
+
+        // Fill stub cotton stock with subtle 3D curl lighting gradient
+        ctx.save();
+        traceStubCard(baseX, perfY, cardW, stubH, cardR, notchR, st.tear, scale);
+        const curlLight = ctx.createLinearGradient(baseX, perfY, baseX + cardW, perfY + stubH);
+        const leftShade = Math.round(lerp(255, 244, st.stubLift * (1 - st.detach) + st.peekCurl * 0.5));
+        curlLight.addColorStop(0, `rgb(${leftShade},${leftShade - 1},${leftShade - 3})`);
+        curlLight.addColorStop(0.45, '#FFFFFF');
+        curlLight.addColorStop(1, '#FAF9F6');
+        ctx.fillStyle = curlLight;
+        ctx.fill();
+        ctx.clip();
+
+        // Subtle paper grain
+        const pat = ctx.createPattern(noiseCanvas, 'repeat');
+        ctx.fillStyle = pat;
+        ctx.fillRect(baseX, perfY - 10 * scale, cardW, stubH + 20 * scale);
+
+        // Stub content: editorial metadata + crisp barcode
+        ctx.fillStyle = '#181816';
+        ctx.font = `600 ${13 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.letterSpacing = `${2.2 * scale}px`;
+        ctx.fillText('STUB // 042-A', baseX + 34 * scale, perfY + 46 * scale);
+
+        ctx.fillStyle = '#7E7B73';
+        ctx.font = `500 ${12 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText('DETACH ALONG PERFORATION', baseX + 34 * scale, perfY + 70 * scale);
+
+        // Right-aligned serial
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#181816';
+        ctx.font = `600 ${13 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText('DEC 28 · 2026', baseX + cardW - 34 * scale, perfY + 46 * scale);
+        ctx.fillStyle = '#9A968D';
+        ctx.font = `500 ${11.5 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText('EDITION 01 / 50', baseX + cardW - 34 * scale, perfY + 70 * scale);
+        ctx.textAlign = 'left';
+
+        // Minimalist barcode bottom-left
+        let bx = baseX + 34 * scale;
+        const by = perfY + 94 * scale;
+        const bh = 38 * scale;
+        ctx.fillStyle = '#1A1A18';
+        for (const bar of BARCODE) {
+          ctx.fillRect(bx, by, bar.w * scale, bh);
+          bx += (bar.w + bar.gap) * scale;
+        }
+
+        // Small vermilion dot accent bottom-right of stub
+        ctx.fillStyle = '#C83223';
+        ctx.beginPath();
+        ctx.arc(baseX + cardW - 42 * scale, perfY + 114 * scale, 6 * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore(); // end stub clip
+
+        // Crisp hairline border around stub
+        ctx.save();
+        traceStubCard(baseX, perfY, cardW, stubH, cardR, notchR, st.tear, scale);
+        ctx.strokeStyle = 'rgba(24, 24, 22, 0.11)';
+        ctx.lineWidth = 1.2 * scale;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore(); // end stub transform
+
+        // --- LAYER 3: Main Top Studio Pass Card ---
+        ctx.save();
+        traceTopCard(baseX, topY, cardW, topH, cardR, notchR, st.tear, scale);
+        ctx.shadowColor = 'rgba(34, 30, 22, 0.11)';
+        ctx.shadowBlur = 34 * scale;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 18 * scale;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        traceTopCard(baseX, topY, cardW, topH, cardR, notchR, st.tear, scale);
+        const topGrad = ctx.createLinearGradient(baseX, topY, baseX, topY + topH);
+        topGrad.addColorStop(0, '#FFFFFF');
+        topGrad.addColorStop(1, '#FCFBF8');
+        ctx.fillStyle = topGrad;
+        ctx.fill();
+        ctx.clip();
+
+        // Paper grain on top card
+        ctx.fillStyle = ctx.createPattern(noiseCanvas, 'repeat');
+        ctx.fillRect(baseX, topY, cardW, topH + 10 * scale);
+
+        // Top editorial header bar
+        ctx.fillStyle = '#8B877E';
+        ctx.font = `600 ${12 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText('ATELIER SPECIMEN PASS', baseX + 36 * scale, topY + 46 * scale);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#181816';
+        ctx.font = `600 ${12 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText('NO. 042', baseX + cardW - 36 * scale, topY + 46 * scale);
+        ctx.textAlign = 'left';
+
+        // Hairline divider
+        ctx.strokeStyle = 'rgba(24, 24, 22, 0.09)';
+        ctx.lineWidth = 1 * scale;
+        ctx.beginPath();
+        ctx.moveTo(baseX + 36 * scale, topY + 66 * scale);
+        ctx.lineTo(baseX + cardW - 36 * scale, topY + 66 * scale);
+        ctx.stroke();
+
+        // Large Swiss Display Title
+        ctx.fillStyle = '#141412';
+        ctx.font = `600 ${54 * scale}px -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif`;
+        ctx.fillText('FORM &', baseX + 34 * scale, topY + 146 * scale);
+        ctx.fillText('MOTION', baseX + 34 * scale, topY + 206 * scale);
+
+        // Minimal architectural geometric emblem (top-right)
+        const ex = baseX + cardW - 88 * scale;
+        const ey = topY + 150 * scale;
+        ctx.strokeStyle = '#181816';
+        ctx.lineWidth = 1.6 * scale;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 36 * scale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ex + 10 * scale, ey - 10 * scale, 12 * scale, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Clean 2-column Swiss metadata grid
+        const rowY = topY + 276 * scale;
+        ctx.strokeStyle = 'rgba(24, 24, 22, 0.09)';
+        ctx.beginPath();
+        ctx.moveTo(baseX + 36 * scale, rowY - 26 * scale);
+        ctx.lineTo(baseX + cardW - 36 * scale, rowY - 26 * scale);
+        ctx.stroke();
+
+        const cols = [
+          { k: 'GALLERY', v: 'WHITE ROOM 04', x: baseX + 36 * scale },
+          { k: 'MATERIAL', v: '420G COTTON', x: baseX + 216 * scale },
+          { k: 'ACCESS', v: 'OPEN ARCHIVE', x: baseX + 372 * scale }
+        ];
+        for (const c of cols) {
+          ctx.fillStyle = '#969288';
+          ctx.font = `600 ${10.5 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillText(c.k, c.x, rowY);
+          ctx.fillStyle = '#181816';
+          ctx.font = `600 ${14 * scale}px -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif`;
+          ctx.fillText(c.v, c.x, rowY + 24 * scale);
+        }
+
+        // Bottom status strip inside top card
+        ctx.fillStyle = '#A09C92';
+        ctx.font = `500 ${11.5 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillText(
+          st.tear > 0.96 ? 'STATUS · VALIDATED' : 'STATUS · INTACT',
+          baseX + 36 * scale,
+          topY + topH - 36 * scale
+        );
+
+        // --- LAYER 4: Revealed Vermilion Foil Studio Seal (appears once torn!) ---
+        if (st.stampProgress > 0.01) {
+          ctx.save();
+          const sx = baseX + cardW - 118 * scale;
+          const sy = topY + topH - 68 * scale;
+          const sScale = lerp(1.38, 1.0, clamp(st.stampProgress));
+          const sAlpha = clamp(st.stampProgress * 1.4);
+
+          ctx.translate(sx, sy);
+          ctx.rotate(-0.11);
+          ctx.scale(sScale, sScale);
+          ctx.globalAlpha = sAlpha;
+
+          // Precision debossed vermilion seal frame
+          const sw = 152 * scale;
+          const sh = 46 * scale;
+          roundedRectPath(-sw / 2, -sh / 2, sw, sh, 6 * scale);
+          ctx.fillStyle = 'rgba(200, 50, 35, 0.07)';
+          ctx.fill();
+          ctx.strokeStyle = '#C83223';
+          ctx.lineWidth = 2.2 * scale;
+          ctx.stroke();
+
+          ctx.fillStyle = '#C83223';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = `700 ${14 * scale}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillText('ADMITTED · 042', 0, 1 * scale);
+
+          // Metallic light sheen sweep across the seal
+          if (st.stampSheen > -0.35 && st.stampSheen < 1.45) {
+            ctx.save();
+            roundedRectPath(-sw / 2, -sh / 2, sw, sh, 6 * scale);
+            ctx.clip();
+            const sheenX = lerp(-sw, sw, st.stampSheen);
+            const sg = ctx.createLinearGradient(sheenX - 30 * scale, -sh, sheenX + 30 * scale, sh);
+            sg.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            sg.addColorStop(0.5, 'rgba(255, 245, 235, 0.72)');
+            sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = sg;
+            ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore(); // end top card clip
+
+        // Crisp hairline border on top card
+        ctx.save();
+        traceTopCard(baseX, topY, cardW, topH, cardR, notchR, st.tear, scale);
+        ctx.strokeStyle = 'rgba(24, 24, 22, 0.11)';
+        ctx.lineWidth = 1.2 * scale;
+        ctx.stroke();
+        ctx.restore();
+
+        // --- LAYER 5: Intact Micro-Perforation Line (shrinks left -> right as it tears) ---
+        if (st.tear < 0.995) {
+          ctx.save();
+          const leftNotchX = baseX + notchR + 4 * scale;
+          const rightNotchX = baseX + cardW - notchR - 4 * scale;
+          const startX = lerp(leftNotchX, rightNotchX, st.tear);
+          ctx.strokeStyle = 'rgba(24, 24, 22, 0.22)';
+          ctx.lineWidth = 1.6 * scale;
+          ctx.setLineDash([5 * scale, 6 * scale]);
+          ctx.beginPath();
+          ctx.moveTo(startX, perfY);
+          ctx.lineTo(rightNotchX, perfY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // --- LAYER 6: Paper Fiber Confetti / Micro-Dust along the active tear front ---
+        if (st.tearTime >= 0 && st.tearTime < 2.8) {
+          ctx.save();
+          const leftNotchX = baseX + notchR;
+          const rightNotchX = baseX + cardW - notchR;
+          for (const f of FIBERS) {
+            // Each fiber pops when the tear front passes f.u
+            const triggerT = f.u * 1.75;
+            const age = st.tearTime - triggerT;
+            if (age <= 0 || age > 1.05) continue;
+            const prog = age / 1.05;
+            const fx = lerp(leftNotchX, rightNotchX, f.u) + f.vx * scale * age;
+            const fy = perfY + f.vy * scale * age + 0.5 * f.gravity * scale * age * age;
+            const alpha = (1 - prog) * 0.85;
+            ctx.save();
+            ctx.translate(fx, fy);
+            ctx.rotate(f.rot + f.vrot * age);
+            ctx.fillStyle = f.warm
+              ? `rgba(200, 50, 35, ${(alpha * 0.65).toFixed(3)})`
+              : `rgba(255, 254, 250, ${alpha.toFixed(3)})`;
+            ctx.strokeStyle = `rgba(120, 114, 102, ${(alpha * 0.35).toFixed(3)})`;
+            ctx.lineWidth = 0.6 * scale;
+            ctx.fillRect(-f.w * scale * 0.5, -f.h * scale * 0.5, f.w * scale, f.h * scale);
+            ctx.strokeRect(-f.w * scale * 0.5, -f.h * scale * 0.5, f.w * scale, f.h * scale);
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+      }
+
+      function renderAt(t) {
+        renderState(getChoreographyState(t));
+      }
+
+      let manualSeekTime = null;
+      window.__duration = DURATION;
+      window.__seek = function (t) {
+        manualSeekTime = Number(t) || 0;
+        renderAt(manualSeekTime);
+      };
+
+      let startPerf = null;
+      function loop(now) {
+        if (manualSeekTime !== null) return;
+        if (isAutoplay) {
+          if (startPerf === null) startPerf = now;
+          renderAt(((now - startPerf) / 1000) % DURATION);
+        } else if (interactiveActive) {
+          const dt = now / 1000 - interactiveStart;
+          if (dt >= DURATION) {
+            interactiveActive = false;
+            renderAt(0);
+          } else {
+            renderAt(dt);
+          }
+        } else {
+          renderAt(0);
+        }
+        requestAnimationFrame(loop);
+      }
+
+      const qT = params.get('t');
+      if (qT !== null && !Number.isNaN(Number(qT))) {
+        window.__seek(Number(qT));
+      } else {
+        renderAt(0);
+        requestAnimationFrame(loop);
+      }
+    })();
+  </script>
+</body>
+</html>

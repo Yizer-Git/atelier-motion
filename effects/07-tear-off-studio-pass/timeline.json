@@ -1,0 +1,24 @@
+{
+  "name": "2026-12-28-tear-ticket",
+  "title": "Perforated Tear-Off Studio Pass (厚磅棉纸虚线撕票交互)",
+  "resolution": "1920x1080",
+  "fps": 60,
+  "duration_ms": 12000,
+  "duration_sec": 12.0,
+  "deterministic_api": {
+    "seek": "window.__seek(t)",
+    "duration": "window.__duration",
+    "autoplay_url": "index.html?autoplay=1",
+    "single_frame_url": "index.html?t=2.6"
+  },
+  "sfx_cues": [
+    { "time_ms": 900, "event": "paper_curl_tension", "sfx_hint": "subtle heavy cardstock flex / creak" },
+    { "time_ms": 1650, "event": "perforation_rip_start", "sfx_hint": "crisp continuous micro-perforation paper tear (1650ms–3450ms)" },
+    { "time_ms": 3450, "event": "stub_final_snap_detach", "sfx_hint": "sharp final paper snap + light paper flutter onto desk" },
+    { "time_ms": 3700, "event": "vermilion_seal_stamp", "sfx_hint": "clean low-end rubber/foil stamp thud" },
+    { "time_ms": 4650, "event": "foil_sheen_sweep", "sfx_hint": "ultra-subtle high metallic shimmer" },
+    { "time_ms": 7500, "event": "reverse_zip_heal", "sfx_hint": "satisfying reverse perforation zip-back (7500ms–8600ms)" },
+    { "time_ms": 9350, "event": "corner_peek_lift", "sfx_hint": "tiny paper corner flick" },
+    { "time_ms": 9950, "event": "corner_spring_settle", "sfx_hint": "soft cardstock settle tap" }
+  ]
+}
