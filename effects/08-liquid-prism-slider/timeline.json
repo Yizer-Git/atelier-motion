@@ -1,0 +1,24 @@
+{
+  "name": "2026-12-29-liquid-prism-slider",
+  "title": "Optical Liquid Prism Slider (光学液态棱镜滑块)",
+  "resolution": "1920x1080",
+  "fps": 60,
+  "duration_ms": 12000,
+  "duration_sec": 12.0,
+  "renderer": "WebGL 1.0 GLSL Fragment Shader (use SwiftShader or GPU in headless capture)",
+  "deterministic_api": {
+    "seek": "window.__seek(t)",
+    "duration": "window.__duration",
+    "autoplay_url": "index.html?autoplay=1",
+    "single_frame_url": "index.html?t=2.0"
+  },
+  "sfx_cues": [
+    { "time_ms": 0, "event": "opening_glass_glide", "sfx_hint": "silky crystal glass slide + subtle crystalline resonance (0–1850ms)" },
+    { "time_ms": 1850, "event": "liquid_brake_ripple", "sfx_hint": "tactile liquid-glass wobble thud + soft harmonic shimmer" },
+    { "time_ms": 3400, "event": "panoramic_loupe_expand", "sfx_hint": "smooth optical lens swell / airy glass bloom (3400–5750ms)" },
+    { "time_ms": 5750, "event": "magnetic_detent_1", "sfx_hint": "crisp Leica-style precision mechanical click #1 (IOR 1.33)" },
+    { "time_ms": 6600, "event": "magnetic_detent_2", "sfx_hint": "crisp mechanical click #2 slightly higher pitch (IOR 1.52)" },
+    { "time_ms": 7450, "event": "magnetic_detent_3", "sfx_hint": "crisp mechanical click #3 + bright prism chime (IOR 1.88)" },
+    { "time_ms": 8400, "event": "elastic_wall_rebound", "sfx_hint": "juicy damped liquid bounce + soft glass glide back" }
+  ]
+}
