@@ -13,6 +13,7 @@ Six short studies in interaction design. [Watch the 15-second reel](renders/atel
 | [05 · Border Beam Orbs](effects/05-border-beam-orbs/) | [MP4](renders/05.mp4) | [PNG](renders/posters/05.png) |
 | [06 · Fluid Tactile Switches](effects/06-fluid-tactile-switches/) | [MP4](renders/06.mp4) | [PNG](renders/posters/06.png) |
 | [08 · Optical Liquid Prism Slider](effects/08-liquid-prism-slider/) | Standalone HTML | — |
+| [09 · Liquid Glass Atelier](effects/09-liquid-glass-atelier/) | Standalone HTML | — |
 
 ## Run locally
 
